@@ -66,6 +66,12 @@ mkdir -p \
   "$STAGE_DIR/usr/share/icons/hicolor/256x256/apps"
 
 install -m 0755 "$BIN_PATH" "$STAGE_DIR/usr/bin/KuroCat"
+ROOM_TRANSPORT="$ROOT_DIR/.cache/kurocat-room/kurocat-room"
+if [[ -x "$ROOM_TRANSPORT" ]]; then
+  install -m 0755 "$ROOM_TRANSPORT" "$STAGE_DIR/usr/bin/kurocat-room"
+  install -D -m 0644 "$ROOT_DIR/src-tauri/binaries/room-transport-notices.txt" \
+    "$STAGE_DIR/usr/share/doc/kuro-cat-pet/room-transport-notices.txt"
+fi
 install -m 0644 "$ROOT_DIR/src-tauri/icons/32x32.png" "$STAGE_DIR/usr/share/icons/hicolor/32x32/apps/kurocat.png"
 install -m 0644 "$ROOT_DIR/src-tauri/icons/128x128.png" "$STAGE_DIR/usr/share/icons/hicolor/128x128/apps/kurocat.png"
 install -m 0644 "$ROOT_DIR/src-tauri/icons/128x128@2x.png" "$STAGE_DIR/usr/share/icons/hicolor/256x256/apps/kurocat.png"
@@ -76,7 +82,8 @@ Name=KuroCat
 Name[zh_CN]=KuroCat 小黑猫
 Comment=Minimalist desktop cat typing & mouse companion (KylinOS V10 SP1 edition)
 Comment[zh_CN]=极简轻量桌面打字伴侣猫（银河麒麟 V10 SP1 兼容版）
-Exec=/usr/bin/KuroCat
+Exec=/usr/bin/KuroCat %u
+MimeType=x-scheme-handler/kurocat;
 Icon=kurocat
 Terminal=false
 Type=Application

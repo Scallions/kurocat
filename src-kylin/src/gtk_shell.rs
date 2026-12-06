@@ -480,9 +480,8 @@ impl GtkWindowManager {
         label: &str,
         shape: &crate::linux_webview::LinuxInputRegionShape,
     ) {
-        let Some(ptr) = self.get_ptr(label) else {
-            return;
-        };
+        let windows = self.windows.clone();
+        let label = label.to_string();
         let (mode, flat): (i32, Vec<i32>) = match shape {
             crate::linux_webview::LinuxInputRegionShape::FullWindow => (0, Vec::new()),
             crate::linux_webview::LinuxInputRegionShape::Empty => (1, Vec::new()),
@@ -498,6 +497,9 @@ impl GtkWindowManager {
             }
         };
         dispatch_main_async(move || {
+            let Some(ptr) = windows.lock().unwrap().get(&label).copied().map(|entry| entry.0) else {
+                return;
+            };
             #[cfg(target_os = "linux")]
             unsafe {
                 let count = (flat.len() / 4) as i32;
@@ -691,10 +693,15 @@ impl WindowDriver for GtkWindowManager {
     }
 
     fn set_logical_size(&self, label: &str, size: LogicalSize<f64>) -> Result<()> {
-        let ptr = self
-            .get_ptr(label)
-            .ok_or_else(|| Error(format!("window '{}' not found", label)))?;
+        if self.get_ptr(label).is_none() {
+            return Err(Error(format!("window '{}' not found", label)));
+        }
+        let windows = self.windows.clone();
+        let label = label.to_string();
         dispatch_main_async(move || {
+            let Some(ptr) = windows.lock().unwrap().get(&label).copied().map(|entry| entry.0) else {
+                return;
+            };
             #[cfg(target_os = "linux")]
             unsafe {
                 ffi::kuro_win_set_size_logical(
@@ -834,10 +841,15 @@ impl WindowDriver for GtkWindowManager {
     }
 
     fn start_dragging(&self, label: &str) -> Result<()> {
-        let ptr = self
-            .get_ptr(label)
-            .ok_or_else(|| Error(format!("window '{}' not found", label)))?;
+        if self.get_ptr(label).is_none() {
+            return Err(Error(format!("window '{}' not found", label)));
+        }
+        let windows = self.windows.clone();
+        let label = label.to_string();
         dispatch_main_async(move || {
+            let Some(ptr) = windows.lock().unwrap().get(&label).copied().map(|entry| entry.0) else {
+                return;
+            };
             #[cfg(target_os = "linux")]
             unsafe {
                 ffi::kuro_win_begin_drag(ptr as *mut c_void);

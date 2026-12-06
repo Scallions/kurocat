@@ -1794,6 +1794,7 @@ version = "5.1.9"
 dependencies = [
  "block2",
  "cc",
+ "chrono",
  "gtk",
  "objc2",
  "objc2-app-kit",

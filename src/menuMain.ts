@@ -1,3 +1,4 @@
+import type { RoomPanel } from './rooms/roomPanel';
 import './style.css';
 import { syncDeskOptions } from './deskOptions';
 import { invoke } from '@tauri-apps/api/core';
@@ -132,7 +133,7 @@ interface DisplaySelectorState {
   displays: DisplayOption[];
 }
 
-type MenuTabId = 'appearance' | 'interact' | 'system';
+type MenuTabId = 'appearance' | 'interact' | 'room' | 'system';
 type InteractSectionId = 'style' | 'keyboard' | 'peripherals' | 'emotions' | 'audio' | 'companion' | 'startup';
 
 const BREED_COLLAPSED_STORAGE_KEY = 'kurocat_breed_collapsed';
@@ -260,6 +261,10 @@ let currentAppVersion = '5.1.7';
 let cachedUpdateInfo: UpdateInfo | null = null;
 let updateBusy = false;
 let activeTab: MenuTabId = 'appearance';
+let roomPanel: RoomPanel | null = null;
+let loadingRoomPanel = false;
+let menuReady = false;
+let pendingRoomInvite: string | null = null;
 let breedCollapsed = loadBreedCollapsed();
 let interactCollapsed: Record<InteractSectionId, boolean> = loadInteractCollapsed();
 let shouldScrollActiveBreed = true;
@@ -495,6 +500,41 @@ function formatHeaderCatName(cat: CatSkinConfig): string {
   return `${emoji} KuroCat · ${bareName}`;
 }
 
+async function loadRoomPanel(): Promise<void> {
+  const root = document.getElementById('room-menu-content');
+  if (!root || roomPanel || loadingRoomPanel) return;
+  loadingRoomPanel = true;
+  try {
+    const { RoomPanel } = await import('./rooms/roomPanel');
+    const session = inTauriMode
+      ? await (await import('./rooms/roomDesktop')).connectDesktopRoomPanel()
+      : new (await import('./rooms/roomClient')).RoomClient();
+    roomPanel = new RoomPanel(root, {
+      session,
+      desktop: inTauriMode,
+      visible: activeTab === 'room',
+      defaultBreed: settings.catBreed,
+    });
+    if (pendingRoomInvite) {
+      roomPanel.prefillInvite(pendingRoomInvite);
+      pendingRoomInvite = null;
+    }
+  } catch (error) {
+    console.warn('Could not open the KuroCat room tab', error);
+    root.textContent = t('room.error.network');
+  } finally {
+    loadingRoomPanel = false;
+  }
+}
+
+async function loadRoomInvite(): Promise<void> {
+  const invite = await invoke<string | null>('take_room_invite').catch(() => null);
+  if (!invite) return;
+  if (roomPanel) roomPanel.prefillInvite(invite);
+  else pendingRoomInvite = invite;
+  switchTab('room');
+}
+
 function switchTab(nextTab: MenuTabId): void {
   activeTab = nextTab;
   document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
@@ -505,6 +545,8 @@ function switchTab(nextTab: MenuTabId): void {
   document.querySelectorAll<HTMLElement>('[data-tab-panel]').forEach((panel) => {
     panel.classList.toggle('hidden', panel.dataset.tabPanel !== activeTab);
   });
+  roomPanel?.setVisible(activeTab === 'room');
+  if (activeTab === 'room' && menuReady) void loadRoomPanel();
   if (tabBodyEl) {
     tabBodyEl.scrollTop = 0;
   }
@@ -1137,6 +1179,7 @@ function syncDisplaySelectorUI(): void {
 }
 
 function syncUI(): void {
+  roomPanel?.refreshLocale();
   setActiveLocale(settings.language, resolvedBackendLocale);
   applyDomTranslations();
   syncCustomBilingualLabels();
@@ -1674,7 +1717,7 @@ async function bootstrap(): Promise<void> {
     const tabBtn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-tab]');
     if (tabBtn) {
       const next = tabBtn.dataset.tab;
-      if (next === 'appearance' || next === 'interact' || next === 'system') {
+      if (next === 'appearance' || next === 'interact' || next === 'room' || next === 'system') {
         switchTab(next);
       }
       return;
@@ -2333,7 +2376,7 @@ async function bootstrap(): Promise<void> {
       }
     }
     const qTab = params.get('tab');
-    if (qTab === 'appearance' || qTab === 'interact' || qTab === 'system') {
+    if (qTab === 'appearance' || qTab === 'interact' || qTab === 'room' || qTab === 'system') {
       activeTab = qTab;
     } else if (qTab === 'fishing') {
       activeTab = 'interact';
@@ -2424,8 +2467,13 @@ async function bootstrap(): Promise<void> {
   });
   syncUI();
   renderFooterUpdateState();
+  menuReady = true;
   switchTab(activeTab);
   resolveInitReady();
+  if (inTauri) {
+    await listen('kuro-room-invite', () => void loadRoomInvite(), { target: 'menu' }).catch(() => {});
+    void loadRoomInvite();
+  }
 
   if (btnBreedCollapseEl) {
     btnBreedCollapseEl.addEventListener('click', (e) => {

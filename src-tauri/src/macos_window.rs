@@ -1320,6 +1320,10 @@ pub fn trim_idle_memory(app: &AppHandle, force: bool) {
     });
 }
 
+pub(crate) fn is_yielded_below_remote_desktop() -> bool {
+    YIELDED_BELOW_RDP.load(Ordering::Acquire)
+}
+
 /// Smoothly yields KuroCat from `NSStatusWindowLevel` down to `NSNormalWindowLevel` while a
 /// Remote Desktop app is active, then restores the appropriate level when switching away (#40, #168).
 pub fn set_yielded_below_remote_desktop(window: &WebviewWindow, yielded: bool) {

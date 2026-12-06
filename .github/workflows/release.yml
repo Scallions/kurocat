@@ -90,8 +90,14 @@ jobs:
           "policy=$policy" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Write-Host "SignPath config: enabled=$enabled policy=$policy hasToken=$hasToken releaseEnabled=$releaseEnabled"
 
-      - name: Build Tauri app binary (Windows x64)
-        run: npm run tauri -- build --no-bundle
+      - name: Setup Go for Tailcat
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: room-transport/go.mod
+          cache-dependency-path: room-transport/go.sum
+
+      - name: Build Tauri app and Tailcat room transport (Windows x64)
+        run: npm run tauri:build -- --no-bundle
 
       - name: Upload unsigned Windows executable for SignPath
         if: steps.signpath_cfg.outputs.enabled == 'true'
@@ -141,7 +147,7 @@ jobs:
           }
 
       - name: Bundle Windows NSIS installer (preserving signed KuroCat.exe)
-        run: npm run tauri -- bundle --bundles nsis --no-binary-patching
+        run: npm run tauri -- bundle --config src-tauri/tauri.rooms.conf.json --bundles nsis --no-binary-patching
 
       - name: Rename Windows installer asset
         shell: pwsh
@@ -259,8 +265,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build Tauri Universal macOS .app
-        run: npm run tauri -- build --target universal-apple-darwin --bundles app
+      - name: Setup Go for Tailcat
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: room-transport/go.mod
+          cache-dependency-path: room-transport/go.sum
+
+      - name: Build Tauri Universal macOS .app with Tailcat
+        run: |
+          npm run room:build -- universal-apple-darwin
+          npm run tauri -- build --config src-tauri/tauri.rooms.conf.json --target universal-apple-darwin --bundles app
 
       - name: Sign, package and verify Universal macOS .dmg and .app.tar.gz
         env:
@@ -283,6 +297,7 @@ jobs:
           echo "=== Verify macOS minimum version & Universal slices ==="
           plutil -p "$APP_PATH/Contents/Info.plist" | grep -i MinimumSystemVersion || true
           lipo -info "$APP_PATH/Contents/MacOS/KuroCat"
+          lipo -info "$APP_PATH/Contents/MacOS/kurocat-room"
           otool -arch x86_64 -l "$APP_PATH/Contents/MacOS/KuroCat" | grep -A4 -E "LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX" || true
           otool -arch arm64 -l "$APP_PATH/Contents/MacOS/KuroCat" | grep -A4 -E "LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX" || true
           echo "=== Sign every architecture with a stable identity ==="
@@ -366,15 +381,21 @@ jobs:
       - name: Run Linux Rust unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
-      - name: Build Tauri Linux .deb (KylinOS / Ubuntu / Debian / UOS)
-        run: npm run tauri -- build --bundles deb
+      - name: Setup Go for Tailcat
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: room-transport/go.mod
+          cache-dependency-path: room-transport/go.sum
+
+      - name: Build Tauri Linux .deb with Tailcat
+        run: npm run tauri:build -- --bundles deb
 
       - name: Build Tauri Linux .AppImage (best-effort)
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
           NO_STRIP: 'true'
         run: |
-          npm run tauri -- build --bundles appimage || echo "AppImage bundle skipped on ${{ matrix.arch }}"
+          npm run tauri -- build --config src-tauri/tauri.rooms.conf.json --bundles appimage || echo "AppImage bundle skipped on ${{ matrix.arch }}"
 
       - name: Smoke-test Linux binary and inspect ELF / .deb metadata
         run: |
@@ -496,6 +517,15 @@ jobs:
 
       - name: Build Kylin V10 native GTK3 + WebKitGTK-4.0 release binary
         run: cargo build --release --manifest-path src-kylin/Cargo.toml
+
+      - name: Setup Go for Tailcat
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: room-transport/go.mod
+          cache-dependency-path: room-transport/go.sum
+
+      - name: Build Tailcat room transport (Kylin V10)
+        run: npm run room:build
 
       - name: Verify ABI (GLIBC <= 2.31, WebKitGTK-4.0) and build .deb
         run: |

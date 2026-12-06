@@ -12,6 +12,11 @@ use crate::config::{
 use crate::gtk_shell::{self, GtkWindowManager, WindowCreateOptions};
 use crate::handover_stage::{self, HandoverStage};
 use crate::linux_webview::{build_linux_input_region_shape, LinuxInputRegionSpec};
+use crate::room_desktop::{
+    pet_label, RoomDesktopBounds, RoomPetPlan, RoomPetPointerTracker, RoomPetWindows,
+    PET_POINTER_EVENT, PET_RECTS,
+};
+use crate::room_window_sync::{self, RoomPetTopmost};
 use crate::{game_detect, gamepad, input_hook, mcp, obs, privacy, tray, updater};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -98,6 +103,8 @@ pub struct AppState {
     pub menu_open: Arc<AtomicBool>,
     pub menu_anchor_tray: Arc<AtomicBool>,
     pub tail_picker_bounds: Arc<Mutex<Option<TailPickerBounds>>>,
+    room_desktop_bounds: Arc<Mutex<RoomDesktopBounds>>,
+    room_pet_windows: RoomPetWindows,
     pub menu_creating: Arc<AtomicBool>,
     pub live_creating: Arc<AtomicBool>,
     pub menu_close_gen: Arc<AtomicU64>,
@@ -769,6 +776,47 @@ pub fn open_context_menu(
     visual_bounds: Option<VisualHorizontalBounds>,
 ) -> Result<(), String> {
     open_context_menu_with_anchor(app, None, visual_bounds)
+}
+
+fn sync_room_pet_windows(app: &AppHandle, plan: RoomPetPlan) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let main = app.get_webview_window("main").ok_or("Main pet window is unavailable")?;
+    room_window_sync::sync_room_pets(
+        &main,
+        &state.room_pet_windows,
+        plan,
+        |label, (width, height)| {
+            state.win_mgr.create_window(WindowCreateOptions {
+                label: label.to_owned(),
+                title: "KuroCat".into(),
+                url: state.bridge.page_url("room-pet.html"),
+                init_script: state.bridge.build_init_script(label),
+                icon_path: state.icon_path.clone(),
+                width,
+                height,
+                decorated: false,
+                resizable: false,
+                transparent: true,
+                always_on_top: false,
+                skip_taskbar: true,
+                accept_focus: false,
+                initial_visible: false,
+            }).map_err(|error| error.to_string())?;
+            app.get_webview_window(label).ok_or_else(|| format!("Room pet window {label} is unavailable"))
+        },
+        |pet, (width, height), locked| apply_room_pet_shape(&state, pet.label(), width, height, locked),
+    )
+}
+
+fn apply_room_pet_shape(state: &AppState, label: &str, width: i32, height: i32, locked: bool) {
+    use crate::linux_webview::{norm_box_to_logical_rect, LinuxInputRegionShape};
+    let shape = if locked {
+        LinuxInputRegionShape::Empty
+    } else {
+        LinuxInputRegionShape::Rects(PET_RECTS.into_iter()
+            .map(|bounds| norm_box_to_logical_rect(bounds, width, height)).collect())
+    };
+    state.win_mgr.apply_input_region(label, &shape);
 }
 
 pub fn open_context_menu_from_tray(app: &AppHandle) -> Result<(), String> {
@@ -1941,6 +1989,7 @@ fn get_agent_hooks_config(app: &AppHandle) -> String {
 
 pub fn shutdown_pet_windows() {
     APP_SHUTTING_DOWN.store(true, Ordering::SeqCst);
+    crate::room_tunnel::stop(None);
     obs::shutdown_obs_server();
 }
 
@@ -2036,6 +2085,7 @@ fn start_storage_watcher(app: AppHandle) {
     std::thread::Builder::new()
         .name("kuro-storage-watch".to_string())
         .spawn(move || {
+            let data_dir = config::app_data_dir();
             let c_path = cats_path();
             let s_path = config_path();
             #[cfg(unix)]
@@ -2058,6 +2108,15 @@ fn start_storage_watcher(app: AppHandle) {
                         let handle = app.clone();
                         let _ = app.run_on_main_thread(move || {
                             wake_and_recover_pet_window(&handle);
+                        });
+                    }
+                }
+                if let Some(invite) = crate::room_invite::take_forwarded(&data_dir) {
+                    if crate::room_invite::remember(invite) {
+                        let handle = app.clone();
+                        let _ = app.run_on_main_thread(move || {
+                            let _ = open_context_menu_with_anchor(&handle, None, None);
+                            let _ = handle.emit_to("menu", "kuro-room-invite", ());
                         });
                     }
                 }
@@ -2205,6 +2264,8 @@ fn start_hit_test_loop(app: AppHandle) {
             let mut unix_last_rdp_check = Instant::now() - Duration::from_secs(5);
             let mut unix_yielded_rdp = false;
             let mut sleep_ms: u64 = 25;
+            let mut room_pointers = RoomPetPointerTracker::default();
+            let mut room_topmost = RoomPetTopmost::default();
 
             loop {
                 std::thread::sleep(Duration::from_millis(sleep_ms));
@@ -2303,6 +2364,7 @@ fn start_hit_test_loop(app: AppHandle) {
                 let is_treat = state.treat_active.load(Ordering::Acquire);
                 let is_fishing = state.fishing_active.load(Ordering::Acquire);
                 let picker_bounds = *state.tail_picker_bounds.lock().unwrap();
+                let room_desktop = state.room_desktop_bounds.lock().unwrap().clone();
 
                 if always_on_top && !is_menu && picker_bounds.is_none() && !is_drag {
                     if unix_last_rdp_check.elapsed() >= Duration::from_millis(450) {
@@ -2327,6 +2389,9 @@ fn start_hit_test_loop(app: AppHandle) {
                 } else if !always_on_top {
                     unix_yielded_rdp = false;
                 }
+
+                let (room_slots, room_locked) = state.room_pet_windows.visible_slots();
+                room_topmost.update(&app, &room_slots, always_on_top && !unix_yielded_rdp);
 
                 let alt_pressed = input_hook::linux_hook::is_alt_pressed();
                 let alt_override = locked && alt_pressed;
@@ -2417,6 +2482,9 @@ fn start_hit_test_loop(app: AppHandle) {
                     left_offset_log,
                     right_offset_log,
                     is_2d_stage,
+                    room_desk_rects: room_desktop.regions.as_ref().map(|rects| rects.iter().map(|&bounds| {
+                        shift_rect(crate::linux_webview::norm_box_to_logical_rect(bounds, stage_log_w, stage_log_h))
+                    }).collect()),
                     picker_rects,
                 };
                 if last_region_spec.as_ref() != Some(&spec) {
@@ -2429,6 +2497,21 @@ fn start_hit_test_loop(app: AppHandle) {
                     sleep_ms = 60;
                     continue;
                 };
+
+                room_pointers.retain(&room_slots);
+                if !room_slots.is_empty() {
+                    let held = input_hook::linux_hook::query_pointer_state().map(|(_, _, down)| down);
+                    for slot in room_slots {
+                        let label = pet_label(slot);
+                        let Some(rect) = app.get_webview_window(&label)
+                            .and_then(|pet| room_window_sync::client_rect(&pet)) else { continue };
+                        if let Some(pointer) = room_pointers.sample(
+                            slot, rect, (f64::from(cx), f64::from(cy)), held, !room_locked,
+                        ) {
+                            let _ = app.emit_to(&label, PET_POINTER_EVENT, pointer);
+                        }
+                    }
+                }
 
                 let ins = bubble_headroom::sanitize_insets_for_window(
                     bubble_headroom::insets_phys(&app),
@@ -2461,11 +2544,12 @@ fn start_hit_test_loop(app: AppHandle) {
                     (rx, ry)
                 };
                 let inside_pet = (0.0..=1.0).contains(&pet_rx) && (0.0..=1.0).contains(&pet_ry);
-                let inside_pet_area = if peek_static == "left" || peek_static == "right" {
+                let room_desk_hover = room_desktop.over_pet(rx, ry);
+                let inside_pet_area = room_desk_hover.unwrap_or(if peek_static == "left" || peek_static == "right" {
                     inside
                 } else {
                     inside_pet
-                };
+                });
                 let hover_fade_suppressed = is_drag
                     || is_menu
                     || is_banner
@@ -2481,7 +2565,9 @@ fn start_hit_test_loop(app: AppHandle) {
                     hover_fade_suppressed,
                 );
 
-                let (raw_over_cat, _) = if peek_static == "left" || peek_static == "right" {
+                let (raw_over_cat, _) = if room_desktop.regions.is_some() {
+                    (false, false)
+                } else if peek_static == "left" || peek_static == "right" {
                     if inside {
                         is_over_interactive_silhouette(rx, ry, layout_static, peek_static)
                     } else {
@@ -2716,6 +2802,39 @@ pub fn dispatch_ipc_command(app: &AppHandle, label: &str, cmd: &str, args: Value
         "get_pause_hotkey_status" => json_ok(json!(input_hook::pause_hotkey_status())),
         "get_mcp_config" => json_ok(json!(get_mcp_config())),
         "get_agent_hooks_config" => json_ok(json!(get_agent_hooks_config(app))),
+        "start_room_tunnel" if label == "main" && !APP_SHUTTING_DOWN.load(Ordering::Acquire) => {
+            let input = args.get("input").cloned().unwrap_or(Value::Null);
+            let handle = app.clone();
+            let result = serde_json::from_value(input).map_err(|_| "invalid_request".to_string())
+                .and_then(|input| crate::room_tunnel::start(input, move |event| {
+                    let _ = handle.emit_to("main", "kuro-room-tunnel", event);
+                }));
+            match result {
+                Ok(()) => json_ok(Value::Null),
+                Err(err) => IpcReply::Error(err),
+            }
+        }
+        "write_room_tunnel" if label == "main" => {
+            let input = args.get("input").cloned().unwrap_or(Value::Null);
+            let result = serde_json::from_value(input).map_err(|_| "invalid_request".to_string())
+                .and_then(crate::room_tunnel::write);
+            match result {
+                Ok(()) => json_ok(Value::Null),
+                Err(err) => IpcReply::Error(err),
+            }
+        }
+        "stop_room_tunnel" if label == "main" => {
+            if let Some(run) = args.get("run").and_then(Value::as_u64).and_then(|id| u32::try_from(id).ok()) {
+                crate::room_tunnel::stop(Some(run));
+            }
+            json_ok(Value::Null)
+        }
+        "take_room_invite" if label == "menu" => json_ok(json!(crate::room_invite::take())),
+        "get_room_codex_usage" if label == "main" => {
+            let start = args.get("start").and_then(Value::as_str).unwrap_or("");
+            let end = args.get("end").and_then(Value::as_str).unwrap_or("");
+            json_ok(json!(crate::codex_usage::today_tokens(start, end)))
+        }
         "get_obs_url" => {
             let port = state.settings.lock().unwrap().obs_port;
             json_ok(json!(obs::obs_url(port)))
@@ -2932,6 +3051,31 @@ pub fn dispatch_ipc_command(app: &AppHandle, label: &str, cmd: &str, args: Value
                 .flatten();
             *state.tail_picker_bounds.lock().unwrap() = bounds;
             json_ok(Value::Null)
+        }
+        "set_room_desktop_bounds" if label == "main" => {
+            let regions = args.get("regions")
+                .and_then(|value| serde_json::from_value::<Vec<[f64; 4]>>(value.clone()).ok());
+            *state.room_desktop_bounds.lock().unwrap() = RoomDesktopBounds::new(regions);
+            json_ok(Value::Null)
+        }
+        "sync_room_pet_windows" if label == "main" => {
+            let plan = serde_json::from_value(args.get("plan").cloned().unwrap_or(Value::Null));
+            match plan.map_err(|error| error.to_string()).and_then(|plan| sync_room_pet_windows(app, plan)) {
+                Ok(()) => json_ok(Value::Null),
+                Err(error) => IpcReply::Error(error),
+            }
+        }
+        "get_room_pet_view" => json_ok(state.room_pet_windows.view(label).unwrap_or(Value::Null)),
+        "start_room_pet_drag" => {
+            if state.room_pet_windows.can_drag(label, false) {
+                if let Some(pet) = app.get_webview_window(label) {
+                    return match pet.start_dragging() {
+                        Ok(()) => json_ok(Value::Bool(false)),
+                        Err(error) => IpcReply::Error(error.to_string()),
+                    };
+                }
+            }
+            json_ok(Value::Bool(true))
         }
         "save_tail_picker_selection" => {
             let key_ids: Vec<String> = args
@@ -3186,6 +3330,8 @@ pub fn run_kylin_app() -> Result<(), String> {
         menu_open: Arc::new(AtomicBool::new(false)),
         menu_anchor_tray: Arc::new(AtomicBool::new(false)),
         tail_picker_bounds: Arc::new(Mutex::new(None)),
+        room_desktop_bounds: Arc::new(Mutex::new(RoomDesktopBounds::default())),
+        room_pet_windows: RoomPetWindows::default(),
         menu_creating: Arc::new(AtomicBool::new(false)),
         live_creating: Arc::new(AtomicBool::new(false)),
         menu_close_gen: Arc::new(AtomicU64::new(0)),

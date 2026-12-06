@@ -10,13 +10,16 @@
     "build:linux": "tsc && vite build --config src-kylin/vite.linux.config.ts",
     "build:android-web": "vite build --config android/vite.android.config.ts",
     "preview": "vite preview",
+    "room:build": "node scripts/build-room-transport.mjs",
+    "room:server": "node server/rooms.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:build": "node scripts/build-room-transport.mjs --tauri"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.2.7",

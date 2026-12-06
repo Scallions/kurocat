@@ -1,0 +1,14 @@
+.room-pet[hidden], .room-pet [hidden] { display: none !important; }
+.room-pet { position: absolute; inset: 0; pointer-events: none; }
+.room-pet button { pointer-events: auto; touch-action: none; }
+.room-pet .room-desk-cat { bottom: 29%; cursor: grab; }
+.room-pet-desk {
+  position: absolute;
+  inset: 71% 7% 9% 5%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: grab;
+}
+.room-pet button:active { cursor: grabbing; }
+.room-pet .room-desk-five { cursor: pointer; }

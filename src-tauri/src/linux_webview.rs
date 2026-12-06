@@ -351,6 +351,7 @@ pub(crate) struct LinuxInputRegionSpec {
     pub right_offset_log: i32,
     pub is_2d_stage: bool,
     pub picker_rects: Option<[(i32, i32, i32, i32); 3]>,
+    pub room_desk_rects: Option<Vec<(i32, i32, i32, i32)>>,
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -461,7 +462,9 @@ pub(crate) fn build_linux_input_region_shape(
     let stage_y0_frac = f64::from(top_off) / f64::from(win_h);
     let stage_h_frac = f64::from(stage_h) / f64::from(win_h);
 
-    if spec.peek_edge == "left" {
+    if let Some(desk_rects) = &spec.room_desk_rects {
+        rects.extend(desk_rects.iter().copied().filter(|&(_, _, w, h)| w > 0 && h > 0));
+    } else if spec.peek_edge == "left" {
         push_oval_scanline_bands(
             &mut rects,
             0.16,
@@ -572,7 +575,9 @@ pub(crate) fn build_linux_input_region_shape(
         }
     }
 
-    if rects.is_empty() {
+    if rects.is_empty() && spec.room_desk_rects.is_some() {
+        LinuxInputRegionShape::Empty
+    } else if rects.is_empty() {
         LinuxInputRegionShape::FullWindow
     } else {
         LinuxInputRegionShape::Rects(rects)
@@ -671,6 +676,7 @@ mod tests {
             right_offset_log: 0,
             is_2d_stage: false,
             picker_rects: None,
+            room_desk_rects: None,
         };
         let shape = build_linux_input_region_shape(&base);
         // Cat center, tail, and keyboard must ALWAYS be clickable
@@ -680,6 +686,15 @@ mod tests {
         // Transparent top-left & top-right corners must pass straight through
         assert!(!point_in_shape(&shape, 10, 10));
         assert!(!point_in_shape(&shape, 405, 15));
+
+        let desk_shape = build_linux_input_region_shape(&LinuxInputRegionSpec {
+            room_desk_rects: Some(vec![(18, 40, 80, 120), (265, 40, 80, 120)]),
+            ..base.clone()
+        });
+        assert!(point_in_shape(&desk_shape, 20, 70));
+        assert!(point_in_shape(&desk_shape, 280, 70));
+        assert!(!point_in_shape(&desk_shape, 210, 70));
+        assert!(!point_in_shape(&desk_shape, 210, 350));
 
         // Dragging expands to full window; click-through lock empties region completely
         let drag_shape = build_linux_input_region_shape(&LinuxInputRegionSpec {

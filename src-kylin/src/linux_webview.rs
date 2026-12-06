@@ -15,6 +15,7 @@ pub(crate) struct LinuxInputRegionSpec {
     pub right_offset_log: i32,
     pub is_2d_stage: bool,
     pub picker_rects: Option<[(i32, i32, i32, i32); 3]>,
+    pub room_desk_rects: Option<Vec<(i32, i32, i32, i32)>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,7 +118,9 @@ pub(crate) fn build_linux_input_region_shape(
     let stage_y0_frac = f64::from(top_off) / f64::from(win_h);
     let stage_h_frac = f64::from(stage_h) / f64::from(win_h);
 
-    if spec.peek_edge == "left" {
+    if let Some(desk_rects) = &spec.room_desk_rects {
+        rects.extend(desk_rects.iter().copied().filter(|&(_, _, w, h)| w > 0 && h > 0));
+    } else if spec.peek_edge == "left" {
         push_oval_scanline_bands(
             &mut rects,
             0.16,
@@ -224,7 +227,9 @@ pub(crate) fn build_linux_input_region_shape(
         }
     }
 
-    if rects.is_empty() {
+    if rects.is_empty() && spec.room_desk_rects.is_some() {
+        LinuxInputRegionShape::Empty
+    } else if rects.is_empty() {
         LinuxInputRegionShape::FullWindow
     } else {
         LinuxInputRegionShape::Rects(rects)

@@ -27,6 +27,6 @@ Only binaries built directly from source code in this repository are submitted f
 
 KuroCat is a local-first, free, open-source desktop companion:
 
-- **No keystroke logging or transmission**: Global keyboard/mouse hooks are used solely in memory to drive on-screen pet animations and are never recorded to disk or transmitted over the network.
+- **Local input privacy**. Raw keyboard and mouse input stays in memory. If you enable keyboard and mouse animation sharing for a room, members receive rate-limited animation signals for typing, mouse buttons, scrolling, and directional movement.
 - **Automatic Password Privacy Guard**: When a password input field is focused, keystrokes are suppressed directly in the native Rust layer before reaching the UI or local OBS preview.
 - **No hidden network reporting**: KuroCat does not send personal data or usage telemetry to external servers without explicit user action (such as checking for updates via the public release manifest).

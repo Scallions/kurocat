@@ -1,0 +1,141 @@
+<fieldset class="room-display-modes" data-room-desktop hidden>
+  <legend data-i18n="room.mode_label">桌面模式</legend>
+  <div class="room-modes">
+    <button type="button" data-room-display-mode="normal" aria-pressed="true" data-i18n="room.mode_normal">普通</button>
+    <button type="button" data-room-display-mode="desk" aria-pressed="false" data-i18n="room.mode_desk">围坐</button>
+  </div>
+</fieldset>
+
+<div class="room-motion-sharing" data-room-desktop hidden>
+  <label class="room-check">
+    <input type="checkbox" data-room-share-motion aria-describedby="room-motion-hint" />
+    <span data-i18n="room.share_motion">同步本机键鼠动画</span>
+  </label>
+  <p id="room-motion-hint" class="room-empty" data-i18n="room.share_motion_hint">开启后，同房成员可以看到本机的敲键、点击、滚动和鼠标移动动画。</p>
+</div>
+
+<section class="room-lobby" data-room-lobby>
+  <header class="room-hero">
+    <div class="room-hero-copy">
+      <h1 data-i18n="room.title">猫猫自习室</h1>
+      <p data-i18n="room.intro">带上你的猫，和朋友一起工作。</p>
+    </div>
+    <div class="room-hero-art" aria-hidden="true">
+      <div class="room-hero-lamp"></div>
+      <canvas data-room-hero-cat="black"></canvas>
+      <canvas data-room-hero-cat="orange-tabby"></canvas>
+    </div>
+  </header>
+
+  <form class="room-card room-lobby-form" data-room-form>
+    <div class="room-modes" role="group" data-i18n-title="room.room_mode">
+      <button type="button" data-room-mode="create" aria-pressed="true" data-i18n="room.create">创建房间</button>
+      <button type="button" data-room-mode="join" aria-pressed="false" data-i18n="room.join">加入房间</button>
+    </div>
+    <div class="room-profile">
+      <label>
+        <span data-i18n="room.nickname">你的昵称</span>
+        <input data-room-name autocomplete="nickname" maxlength="24" required data-i18n-placeholder="room.nickname_placeholder" />
+      </label>
+      <label data-room-breed-choice>
+        <span data-i18n="room.cat">你的小猫</span>
+        <select data-room-breed></select>
+      </label>
+    </div>
+    <label data-room-create-field>
+      <span data-i18n="room.room_name">房间名称</span>
+      <input data-room-title maxlength="48" required data-i18n-placeholder="room.name_placeholder" />
+    </label>
+    <label data-room-join-field hidden>
+      <span data-room-invite-label data-i18n="room.invite_label">房间码或邀请链接</span>
+      <input data-room-code maxlength="3100" spellcheck="false" autocapitalize="off" data-i18n-placeholder="room.code_placeholder" />
+    </label>
+    <p class="room-empty" data-room-desktop data-i18n="room.tailcat_hint" hidden>建房后把邀请发给朋友。房主退出 KuroCat 时，房间会关闭。</p>
+    <p class="room-message" data-room-lobby-message role="status" hidden></p>
+    <button class="room-button room-primary" type="submit" data-room-submit></button>
+  </form>
+</section>
+
+<section class="room-active" data-room-active hidden>
+  <header class="room-heading">
+    <div class="room-heading-text">
+      <p class="room-title-label" data-i18n="room.title">猫猫自习室</p>
+      <h1 data-room-heading></h1>
+    </div>
+    <div class="room-invite">
+      <button type="button" class="room-button room-code" data-room-copy-code data-i18n-title="room.copy_code"></button>
+      <button type="button" class="room-button" data-room-copy-link data-i18n="room.copy_invite">复制邀请</button>
+      <button type="button" class="room-button room-leave" data-room-leave data-i18n="room.leave">离开房间</button>
+    </div>
+  </header>
+
+  <p class="room-message" data-room-message role="status" hidden></p>
+  <label class="room-copy-fallback" data-room-copy-fallback hidden>
+    <span data-i18n="room.tailcat_invite">邀请链接</span>
+    <input type="text" data-room-copy-text readonly />
+  </label>
+  <div class="room-layout">
+    <section class="room-table" aria-labelledby="room-table-title">
+      <div class="room-section-head">
+        <h2 id="room-table-title" data-i18n="room.table">共享猫桌</h2>
+        <span class="room-online" data-room-count></span>
+      </div>
+      <ul class="room-seats" data-room-seats></ul>
+      <p class="room-empty" data-room-waiting data-i18n="room.waiting_for_friends" hidden>这里只有你的小猫。把邀请发给朋友吧。</p>
+    </section>
+
+    <aside class="room-tools">
+      <section class="room-card room-activity" aria-labelledby="room-activity-title">
+        <h2 id="room-activity-title" data-i18n="room.activity">同桌动态</h2>
+        <p class="room-empty" data-room-empty-activity data-i18n="room.no_activity">摸摸同桌的猫，或和它击个掌。</p>
+        <ol data-room-activity aria-live="polite" aria-relevant="additions"></ol>
+      </section>
+      <section class="room-card room-sharing" data-room-desktop hidden>
+        <h2 data-i18n="room.sharing">共享设置</h2>
+        <label class="room-check">
+          <input type="checkbox" data-room-share-status />
+          <span data-i18n="room.share_status">共享 Agent 状态</span>
+        </label>
+        <label class="room-check">
+          <input type="checkbox" data-room-share-usage />
+          <span data-i18n="room.share_usage">共享今日 Codex token</span>
+        </label>
+        <p class="room-empty" data-room-share-hint></p>
+      </section>
+    </aside>
+  </div>
+</section>
+
+<template data-room-seat-template>
+  <li class="room-seat">
+    <div class="room-seat-art">
+      <canvas aria-hidden="true"></canvas>
+      <span class="room-seat-effect" aria-hidden="true" hidden></span>
+    </div>
+    <div class="room-seat-info">
+      <div class="room-person">
+        <strong data-room-seat-name dir="auto"></strong>
+        <span data-room-seat-self data-i18n="room.you" hidden>你</span>
+      </div>
+      <div class="room-seat-meta">
+        <span class="room-seat-status" data-room-seat-status></span>
+        <span class="room-seat-usage" data-room-seat-usage></span>
+      </div>
+      <div class="room-seat-actions">
+        <button class="room-button" type="button" data-room-reaction="pet" data-i18n="room.pet">摸头</button>
+        <button class="room-button" type="button" data-room-reaction="high-five" data-i18n="room.high_five">击掌</button>
+      </div>
+      <div class="room-seat-size" data-room-seat-size hidden>
+        <label class="room-seat-scale">
+          <span data-i18n="room.pet_size">桌面大小</span>
+          <output data-room-seat-percent aria-hidden="true"></output>
+          <input type="range" data-room-seat-size-range />
+        </label>
+        <label class="room-check">
+          <input type="checkbox" data-room-seat-follow-size />
+          <span data-i18n="room.follow_local_size">跟随本机大小</span>
+        </label>
+      </div>
+    </div>
+  </li>
+</template>

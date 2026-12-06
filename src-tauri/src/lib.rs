@@ -2,6 +2,7 @@
 
 mod bubble_headroom;
 mod cats;
+mod codex_usage;
 mod companion_hooks;
 mod config;
 mod game_detect;
@@ -19,6 +20,11 @@ mod macos_window;
 mod mcp;
 mod obs;
 mod privacy;
+mod room_desktop;
+mod room_pet_windows;
+mod room_window_sync;
+mod room_invite;
+mod room_tunnel;
 mod tray;
 #[cfg(target_os = "macos")]
 mod trackpad;
@@ -1077,6 +1083,7 @@ pub(crate) fn should_hide_desktop_pet(s: &AppSettings) -> bool {
 
 pub fn shutdown_pet_windows() {
     APP_SHUTTING_DOWN.store(true, Ordering::SeqCst);
+    room_tunnel::stop(None);
     obs::shutdown_obs_server();
     if let Some(app) = APP_HANDLE_FOR_SHUTDOWN.get() {
         if let Some(w) = app.get_webview_window("live") {
@@ -1268,6 +1275,8 @@ pub struct AppState {
     pub menu_open: Arc<AtomicBool>,
     pub menu_anchor_tray: Arc<AtomicBool>,
     tail_picker_bounds: Arc<Mutex<Option<TailPickerBounds>>>,
+    room_desktop_bounds: Arc<Mutex<room_desktop::RoomDesktopBounds>>,
+    room_pet_windows: room_desktop::RoomPetWindows,
     pub menu_creating: Arc<AtomicBool>,
     pub live_creating: Arc<AtomicBool>,
     pub menu_close_gen: Arc<AtomicU64>,
@@ -2985,6 +2994,63 @@ async fn preview_sound_volume(app: AppHandle, volume: f64, muted: bool) {
 }
 
 #[tauri::command]
+async fn start_room_tunnel(window: tauri::WebviewWindow, input: room_tunnel::TunnelStart) -> Result<(), String> {
+    if window.label() != "main" || APP_SHUTTING_DOWN.load(Ordering::Acquire) {
+        return Err("invalid_request".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        room_tunnel::start(input, move |event| {
+            let _ = window.emit_to("main", "kuro-room-tunnel", event);
+        })
+    })
+    .await
+    .map_err(|_| "network".to_string())?
+}
+
+#[tauri::command]
+async fn write_room_tunnel(window: tauri::WebviewWindow, input: room_tunnel::TunnelMessage) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("invalid_request".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || room_tunnel::write(input))
+        .await
+        .map_err(|_| "network".to_string())?
+}
+
+#[tauri::command]
+async fn stop_room_tunnel(window: tauri::WebviewWindow, run: u32) {
+    if window.label() == "main" {
+        let _ = tauri::async_runtime::spawn_blocking(move || room_tunnel::stop(Some(run))).await;
+    }
+}
+
+#[tauri::command]
+fn take_room_invite(window: tauri::WebviewWindow) -> Option<String> {
+    if window.label() == "menu" { room_invite::take() } else { None }
+}
+
+fn open_room_invite(app: &AppHandle, invite: String) {
+    if room_invite::remember(invite) {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = open_context_menu_from_tray(handle.clone()).await;
+            let _ = handle.emit_to("menu", "kuro-room-invite", ());
+        });
+    }
+}
+
+#[tauri::command]
+async fn get_room_codex_usage(window: tauri::WebviewWindow, start: String, end: String) -> Option<u64> {
+    if window.label() != "main" {
+        return None;
+    }
+    tauri::async_runtime::spawn_blocking(move || codex_usage::today_tokens(&start, &end))
+        .await
+        .ok()
+        .flatten()
+}
+
+#[tauri::command]
 fn get_obs_url(state: State<'_, AppState>) -> String {
     let port = state.settings.lock().unwrap().obs_port;
     obs::obs_url(port)
@@ -3036,6 +3102,17 @@ fn set_menu_open(state: State<'_, AppState>, open: bool) {
 #[tauri::command]
 fn set_tail_picker_bounds(state: State<'_, AppState>, bounds: Option<TailPickerBounds>) {
     *state.tail_picker_bounds.lock().unwrap() = bounds;
+}
+
+#[tauri::command]
+fn set_room_desktop_bounds(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    regions: Option<Vec<[f64; 4]>>,
+) {
+    if window.label() == "main" {
+        *state.room_desktop_bounds.lock().unwrap() = room_desktop::RoomDesktopBounds::new(regions);
+    }
 }
 
 #[tauri::command]
@@ -4958,6 +5035,7 @@ fn wake_and_recover_pet_window(app: &AppHandle) {
 
 fn start_storage_watcher(app: AppHandle) {
     std::thread::spawn(move || {
+        let data_dir = config::app_data_dir();
         let c_path = cats_path();
         let s_path = config_path();
         #[cfg(unix)]
@@ -4980,6 +5058,9 @@ fn start_storage_watcher(app: AppHandle) {
                         wake_and_recover_pet_window(&handle);
                     });
                 }
+            }
+            if let Some(invite) = room_invite::take_forwarded(&data_dir) {
+                open_room_invite(&app, invite);
             }
             let cur_c = file_mtime(&c_path);
             let cur_s = file_mtime(&s_path);
@@ -7340,6 +7421,7 @@ fn start_hit_test_loop(
     paused_guard: Arc<AtomicBool>,
 ) {
     let tail_picker_bounds = app.state::<AppState>().tail_picker_bounds.clone();
+    let room_desktop_bounds = app.state::<AppState>().room_desktop_bounds.clone();
     let peek_edge_state = app.state::<AppState>().peek_edge.clone();
     let treat_active = app.state::<AppState>().treat_active.clone();
     let fishing_active = app.state::<AppState>().fishing_active.clone();
@@ -7393,6 +7475,9 @@ fn start_hit_test_loop(
         let mut unix_last_rdp_check = Instant::now() - Duration::from_secs(5);
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         let mut unix_yielded_rdp = false;
+        #[cfg(target_os = "linux")]
+        let mut room_topmost = room_window_sync::RoomPetTopmost::default();
+        let mut room_tracking = room_pet_windows::RoomPetTracking::default();
         #[cfg(target_os = "linux")]
         let mut last_linux_region_spec: Option<linux_webview::LinuxInputRegionSpec> = None;
         #[cfg(target_os = "linux")]
@@ -7625,6 +7710,10 @@ fn start_hit_test_loop(
                 }
             };
 
+            let room_desktop = room_desktop_bounds.lock().unwrap().clone();
+            let (room_slots, room_locked) = app.state::<AppState>().room_pet_windows.visible_slots();
+            room_tracking.update(&app, &room_slots, room_locked);
+
             // On Linux (X11, XWayland/WSLg, and pure Wayland), apply a native static silhouette
             // `cairo::Region` input shape instead of toggling `set_ignore_cursor_events(true/false)`
             // per cursor tick. Running this before `get_cursor_pos` guarantees transparent margins
@@ -7771,6 +7860,9 @@ fn start_hit_test_loop(
                         left_offset_log,
                         right_offset_log,
                         is_2d_stage: is_2d_stage_l,
+                        room_desk_rects: room_desktop.regions.as_ref().map(|rects| rects.iter().map(|&bounds| {
+                            shift_rect(linux_webview::norm_box_to_logical_rect(bounds, stage_log_w, stage_log_h))
+                        }).collect()),
                         picker_rects,
                     };
                     if last_linux_region_spec.as_ref() != Some(&spec) {
@@ -7798,6 +7890,7 @@ fn start_hit_test_loop(
                     || fishing_active.load(Ordering::Relaxed)
                     || input_hook::is_alt_pressed()
                     || last_hover_fade
+                    || room_desktop.regions.is_some()
                     || tail_picker_bounds.lock().map(|g| g.is_some()).unwrap_or(false);
                 let idle_secs = input_hook::macos_hook::seconds_since_last_input();
                 macos_hit_test_idle_plan(
@@ -8182,6 +8275,8 @@ fn start_hit_test_loop(
             } else if !always_on_top {
                 unix_yielded_rdp = false;
             }
+            #[cfg(target_os = "linux")]
+            room_topmost.update(&app, &room_slots, always_on_top && !unix_yielded_rdp);
             let alt_override = input_hook::is_alt_pressed();
             let effective_locked = locked && !alt_override;
 
@@ -8207,11 +8302,12 @@ fn start_hit_test_loop(
                 .lock()
                 .map(|g| g.clone())
                 .unwrap_or_else(|_| "none".to_string());
-            let inside_pet_area = if cur_peek == "left" || cur_peek == "right" {
+            let room_desk_hover = room_desktop.over_pet(rx, ry);
+            let inside_pet_area = room_desk_hover.unwrap_or(if cur_peek == "left" || cur_peek == "right" {
                 inside
             } else {
                 inside_pet
-            };
+            });
             let ctrl_pressed = if hover_fade_mode != "off" {
                 input_hook::is_ctrl_pressed()
             } else {
@@ -8239,7 +8335,9 @@ fn start_hit_test_loop(
                 hover_fade_suppressed,
             );
 
-            let (over_interactive, raw_over_cat) = if cur_peek == "left" || cur_peek == "right" {
+            let (over_interactive, raw_over_cat) = if let Some(over_desk) = room_desk_hover {
+                (over_desk, false)
+            } else if cur_peek == "left" || cur_peek == "right" {
                 if inside {
                     is_over_interactive_silhouette(rx, ry, layout_str, &cur_peek)
                 } else {
@@ -8449,7 +8547,7 @@ fn start_hit_test_loop(
                         None
                     };
                 } else if lbtn {
-                    if let Some((px, py, _pressed_at)) = mac_press_start {
+                    if let Some((px, py, _)) = mac_press_start {
                         if !dragging.load(Ordering::Acquire)
                             && !MACOS_NATIVE_DRAG_ACTIVE.load(Ordering::Acquire)
                         {
@@ -8575,6 +8673,7 @@ fn start_hit_test_loop(
             sleep_ms = if mac_drag_armed || win_drag_armed {
                 12
             } else if near_window
+                || !room_slots.is_empty()
                 || is_drag
                 || is_menu
                 || picker_bounds.is_some()
@@ -9437,6 +9536,7 @@ pub fn run() {
     #[cfg(not(any(windows, unix)))]
     let wait_briefly = false;
 
+    room_invite::forward_cli_invite(&config::app_data_dir(), std::env::args().skip(1));
     if !acquire_single_instance_lock(wait_briefly) {
         #[cfg(windows)]
         if handoff.waited_for_prev || handoff.had_handoff_event {
@@ -9501,6 +9601,8 @@ pub fn run() {
             menu_open,
             menu_anchor_tray: Arc::new(AtomicBool::new(false)),
             tail_picker_bounds: Arc::new(Mutex::new(None)),
+            room_desktop_bounds: Arc::new(Mutex::new(room_desktop::RoomDesktopBounds::default())),
+            room_pet_windows: room_desktop::RoomPetWindows::default(),
             menu_creating,
             live_creating: Arc::new(AtomicBool::new(false)),
             menu_close_gen: Arc::new(AtomicU64::new(0)),
@@ -10004,6 +10106,11 @@ pub fn run() {
             restart_as_admin,
             get_mcp_config,
             get_agent_hooks_config,
+            get_room_codex_usage,
+            start_room_tunnel,
+            write_room_tunnel,
+            stop_room_tunnel,
+            take_room_invite,
             get_obs_url,
             broadcast_pet_interaction,
             trigger_pet_emotion,
@@ -10031,6 +10138,10 @@ pub fn run() {
             preview_sound_volume,
             set_menu_open,
             set_tail_picker_bounds,
+            set_room_desktop_bounds,
+            room_pet_windows::sync_room_pet_windows,
+            room_pet_windows::get_room_pet_view,
+            room_pet_windows::start_room_pet_drag,
             save_tail_picker_selection,
             set_dragging,
             set_peek_edge,
@@ -10060,8 +10171,17 @@ pub fn run() {
         Ok(app) => {
             app.run(|_app_handle, _event| {
                 #[cfg(target_os = "macos")]
-                if let tauri::RunEvent::Reopen { .. } = _event {
-                    wake_and_recover_pet_window(_app_handle);
+                match &_event {
+                    tauri::RunEvent::Reopen { .. } => wake_and_recover_pet_window(_app_handle),
+                    tauri::RunEvent::Opened { urls } => {
+                        for url in urls {
+                            open_room_invite(_app_handle, url.to_string());
+                        }
+                    }
+                    _ => {}
+                }
+                if matches!(_event, tauri::RunEvent::Exit) {
+                    room_tunnel::stop(None);
                 }
             });
         }
