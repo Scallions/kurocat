@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>KuroCat</title>
+  </head>
+  <body>
+    <main class="room-desk-seat room-pet" hidden>
+      <canvas aria-hidden="true"></canvas>
+      <button class="room-desk-cat" type="button" data-room-pet></button>
+      <button class="room-pet-desk" type="button" data-room-pet-desk></button>
+      <button class="room-desk-five" type="button" data-room-pet-five><span aria-hidden="true">✋</span></button>
+      <span class="room-desk-name" data-room-pet-name dir="auto"></span>
+      <span class="room-desk-effect" data-room-pet-effect aria-hidden="true" hidden></span>
+    </main>
+    <script type="module" src="/src/rooms/roomPetMain.ts"></script>
+  </body>
+</html>

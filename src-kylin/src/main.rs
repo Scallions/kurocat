@@ -7,6 +7,8 @@
 pub mod bubble_headroom;
 #[path = "../../src-tauri/src/cats.rs"]
 pub mod cats;
+#[path = "../../src-tauri/src/codex_usage.rs"]
+mod codex_usage;
 #[path = "../../src-tauri/src/companion_hooks.rs"]
 mod companion_hooks;
 #[path = "../../src-tauri/src/config.rs"]
@@ -36,6 +38,14 @@ pub mod mcp;
 pub mod obs;
 #[path = "../../src-tauri/src/privacy.rs"]
 pub mod privacy;
+#[path = "../../src-tauri/src/room_desktop.rs"]
+mod room_desktop;
+#[path = "../../src-tauri/src/room_window_sync.rs"]
+mod room_window_sync;
+#[path = "../../src-tauri/src/room_invite.rs"]
+mod room_invite;
+#[path = "../../src-tauri/src/room_tunnel.rs"]
+mod room_tunnel;
 #[path = "../../src-tauri/src/updater.rs"]
 pub mod updater;
 
@@ -423,6 +433,7 @@ fn main() {
     #[cfg(target_os = "linux")]
     configure_kylin_display_env();
 
+    room_invite::forward_cli_invite(&config::app_data_dir(), args.iter().skip(1).cloned());
     if !acquire_single_instance_lock() {
         eprintln!("[kurocat-kylin] another KuroCat instance is already running (sent wake signal).");
         return;

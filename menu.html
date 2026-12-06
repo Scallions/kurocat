@@ -82,8 +82,8 @@
         </div>
       </div>
 
-      <!-- 3-Tab Segmented Bar: Appearance | Interact (Fishing + Future Piano + Input) | System -->
-      <div class="menu-tabs menu-tabs-3" role="tablist" aria-label="Settings">
+      <!-- Menu tabs -->
+      <div class="menu-tabs menu-tabs-4" role="tablist" aria-label="Settings">
         <button class="menu-tab-btn active" data-tab="appearance" type="button" role="tab" aria-selected="true">
           <svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 3l1.9 4.6L19 9.5l-4.2 3.1L16 17.8 12 15l-4 2.8 1.2-5.2L5 9.5l5.1-1.9L12 3z"></path>
@@ -99,6 +99,9 @@
           </svg>
           <span id="tab-label-interact" data-i18n="menu.tab_interact">互动</span>
           <span class="tab-live-dot hidden" id="tab-fishing-live-dot" aria-hidden="true"></span>
+        </button>
+        <button class="menu-tab-btn" data-tab="room" type="button" role="tab" aria-selected="false" aria-controls="room-panel">
+          <span data-i18n="room.tab">联机</span>
         </button>
         <button class="menu-tab-btn" data-tab="system" type="button" role="tab" aria-selected="false">
           <svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -848,6 +851,10 @@
               </div>
             </div>
           </section>
+        </div>
+
+        <div class="tab-panel hidden" data-tab-panel="room" role="tabpanel" id="room-panel">
+          <div class="kuro-room" data-compact id="room-menu-content"></div>
         </div>
 
         <!-- Tab 4: System, Autostart, AI/MCP & OBS -->

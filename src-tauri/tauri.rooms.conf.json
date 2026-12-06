@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "externalBin": ["binaries/kurocat-room"],
+    "resources": ["binaries/room-transport-notices.txt"]
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["kurocat"]
+      }
+    }
+  }
+}

@@ -9,6 +9,24 @@
     <div id="pet-stage" class="pet-stage">
       <canvas id="pet-canvas"></canvas>
       <canvas id="pet-canvas-3d" class="hidden"></canvas>
+      <section id="room-desk" class="room-desk" hidden>
+        <div class="room-desk-circle">
+          <ul class="room-desk-row" data-desk-north></ul>
+          <button class="room-desk-keyboard" data-desk-keyboard type="button">
+            <span class="room-desk-keys" data-desk-keys aria-hidden="true"></span>
+          </button>
+          <ul class="room-desk-row" data-desk-south></ul>
+        </div>
+        <template data-desk-seat>
+          <li class="room-desk-seat">
+            <canvas aria-hidden="true"></canvas>
+            <button class="room-desk-cat" data-desk-pet type="button"></button>
+            <button class="room-desk-five" data-desk-five type="button"><span aria-hidden="true">✋</span></button>
+            <span class="room-desk-name" data-desk-name dir="auto"></span>
+            <span class="room-desk-effect" data-desk-effect aria-hidden="true" hidden></span>
+          </li>
+        </template>
+      </section>
       <canvas id="fishing-hud-canvas" class="fishing-hud-canvas hidden"></canvas>
       <div id="fishing-top-bar" class="fishing-top-bar hidden" role="toolbar" aria-label="3D Fishing Controls"></div>
       <div id="fishing-crown-choice" class="fishing-crown-choice hidden" role="dialog" aria-label="Golden Crown Choice"></div>

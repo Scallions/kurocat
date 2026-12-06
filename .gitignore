@@ -21,3 +21,5 @@ android/app/src/main/assets/web/
 *.keystore
 *.apk
 *.aab
+src-tauri/binaries/kurocat-room-*
+src-tauri/binaries/room-transport-notices.txt

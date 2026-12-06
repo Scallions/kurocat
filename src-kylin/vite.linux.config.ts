@@ -25,12 +25,15 @@ export default defineConfig({
         main: path.resolve(repoRoot, 'index.html'),
         menu: path.resolve(repoRoot, 'menu.html'),
         obs: path.resolve(repoRoot, 'obs.html'),
+        room: path.resolve(repoRoot, 'room.html'),
+        roomPet: path.resolve(repoRoot, 'room-pet.html'),
       },
     },
   },
   server: {
     port: 1420,
     strictPort: true,
+    proxy: { '/rooms': { target: 'ws://127.0.0.1:4174', ws: true } },
     watch: {
       ignored: [
         '**/src-tauri/**',

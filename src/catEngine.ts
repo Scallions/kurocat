@@ -396,6 +396,8 @@ export class KuroCatEngine {
   private renderScale = 1.0;
   private chromaKeyBg: string | null = null;
   private embedded = false;
+  private readonly catOnly: boolean;
+  private readonly audio: typeof catAudio | null;
   private allowDeepSleepFreeze = true;
   private dafeiyu = new DaFeiYuRenderer();
   private readonly nameTag2d = new CatNameTag2D();
@@ -699,7 +701,7 @@ export class KuroCatEngine {
       const lickCycle = Math.floor(this.treatLickPhase / (Math.PI * 2));
       if (lickCycle !== this.treatLastLickCycle) {
         this.treatLastLickCycle = lickCycle;
-        catAudio.playTreatLick();
+        this.audio?.playTreatLick();
         this.squashSpring.kick(0.35);
       }
 
@@ -723,7 +725,7 @@ export class KuroCatEngine {
         this.treatPhase = 'afterglow';
         this.treatAfterglowUntil = now + 2550;
         this.treatFedCount += 1;
-        catAudio.playTreatFinish();
+        this.audio?.playTreatFinish();
         this.squashSpring.kick(-0.85);
         for (const side of [-1, 0, 1] as const) {
           this.fxParticles.push({
@@ -745,7 +747,7 @@ export class KuroCatEngine {
         this.treatSwatUntil = now + 950;
         this.treatSwatSide = this.treatGoalX < mouth.x ? -1 : 1;
         this.treatNearTime = 1.2;
-        catAudio.playTreatSwat();
+        this.audio?.playTreatSwat();
         this.squashSpring.kick(0.55);
         this.fxParticles.push({
           kind: 'sparkle',
@@ -1020,6 +1022,14 @@ export class KuroCatEngine {
   private getViewportTransform(): { offsetX: number; offsetY: number; uniformScale: number } {
     const cw = this.canvas.width;
     const ch = this.canvas.height;
+    if (this.catOnly) {
+      const uniformScale = Math.min(cw / 310, ch / 300);
+      return {
+        offsetX: cw * 0.5 - this.catCenterX * uniformScale,
+        offsetY: ch * 0.5 - (this.catTopY + this.catHeight * 0.5) * uniformScale,
+        uniformScale,
+      };
+    }
     if (this.embedded) {
       const baseFit = Math.min((cw * 0.86) / this.logicalW, (ch * 0.86) / this.logicalH);
       const effectiveMul =
@@ -1184,7 +1194,7 @@ export class KuroCatEngine {
         this.peekSpring.kick(1.4);
       } else {
         this.squashSpring.kick(2.6);
-        catAudio.playSoftLand();
+        this.audio?.playSoftLand();
       }
       this.wakeAction();
     } else if (hadPreview) {
@@ -1597,7 +1607,7 @@ export class KuroCatEngine {
     }
     this.squashSpring.kick(4.6);
     this.deskHopSpring.kick(-16);
-    catAudio.playSoftLand();
+    this.audio?.playSoftLand();
     const basePt = this.spinePoint(1.0, 0);
     for (const s of [-1, 1] as const) {
       this.fxParticles.push({
@@ -1779,7 +1789,7 @@ export class KuroCatEngine {
     this.catBreed = resolved.breed;
     this.customSkin = resolved.customSkin;
     if (resolved.breed === 'dafeiyu') {
-      catAudio.setPurrIntensity(0);
+      this.audio?.setPurrIntensity(0);
       if (this.treatActive) {
         this.stopTreatMode();
       }
@@ -2269,10 +2279,12 @@ export class KuroCatEngine {
 
   constructor(
     canvas: HTMLCanvasElement,
-    options?: { embedded?: boolean; allowDeepSleepFreeze?: boolean },
+    options?: { embedded?: boolean; allowDeepSleepFreeze?: boolean; autoResize?: boolean; catOnly?: boolean; silent?: boolean },
   ) {
     this.canvas = canvas;
     this.embedded = Boolean(options?.embedded);
+    this.catOnly = Boolean(options?.catOnly);
+    this.audio = options?.silent ? null : catAudio;
     this.allowDeepSleepFreeze =
       options?.allowDeepSleepFreeze !== undefined ? Boolean(options.allowDeepSleepFreeze) : !this.embedded;
     this.isMacDesktop =
@@ -2329,7 +2341,7 @@ export class KuroCatEngine {
     };
 
     this.resize();
-    window.addEventListener('resize', () => this.resize());
+    if (options?.autoResize !== false) window.addEventListener('resize', () => this.resize());
   }
 
   public resize(): void {
@@ -3081,7 +3093,7 @@ export class KuroCatEngine {
     this.earTwitchRight = 1;
     if (now - this.lastDizzySfxAt > 2400) {
       this.lastDizzySfxAt = now;
-      catAudio.playDizzy();
+      this.audio?.playDizzy();
     }
     this.wakeAction(now);
   }
@@ -3123,7 +3135,7 @@ export class KuroCatEngine {
     this.headTiltSpring.kick((Math.random() < 0.5 ? -1 : 1) * 1.15);
     this.earTwitchLeft = 1;
     this.earTwitchRight = 1;
-    catAudio.playBoopSneeze();
+    this.audio?.playBoopSneeze();
     this.wakeAction(now);
   }
 
@@ -3181,14 +3193,14 @@ export class KuroCatEngine {
     if (this.tailPokeTimes.length >= 3) {
       this.tailPokeTimes = [];
       this.tailYowlStartAt = now;
-      catAudio.playTailFlick(true, () => {
+      this.audio?.playTailFlick(true, () => {
         const ts = performance.now();
         this.tailYowlStartAt = ts;
         this.wakeAction(ts);
       });
       this.triggerCrossDemo();
     } else {
-      catAudio.playTailFlick(false);
+      this.audio?.playTailFlick(false);
     }
     this.wakeAction(now);
   }
@@ -4554,18 +4566,18 @@ export class KuroCatEngine {
     this.privacyClose += (wantPrivacy - this.privacyClose) * (1 - Math.exp(-14 * dt));
     if (this.catBreed !== 'dafeiyu' && !this.privacyMode && !scruffWanted && !dizzyActive) {
       if (this.treatPhase === 'licking') {
-        catAudio.setPurrIntensity(0.76, 'normal');
+        this.audio?.setPurrIntensity(0.76, 'normal');
       } else if (this.chinAmount > 0.25) {
-        catAudio.setPurrIntensity(this.chinAmount, 'chin');
+        this.audio?.setPurrIntensity(this.chinAmount, 'chin');
       } else if (this.petEnergy > 0.3 && this.squintAmount > 0.25) {
-        catAudio.setPurrIntensity(this.squintAmount, 'normal');
+        this.audio?.setPurrIntensity(this.squintAmount, 'normal');
       } else if (this.kneadAmount > 0.25) {
-        catAudio.setPurrIntensity(this.kneadAmount * 0.72, 'knead');
+        this.audio?.setPurrIntensity(this.kneadAmount * 0.72, 'knead');
       } else {
-        catAudio.setPurrIntensity(0);
+        this.audio?.setPurrIntensity(0);
       }
     } else {
-      catAudio.setPurrIntensity(0);
+      this.audio?.setPurrIntensity(0);
     }
 
     // Dynamic ear spring (5.2Hz, damping 0.36): perks up when curious/excited, flattens into airplane ears when cross, droops gently when scruffed, dizzy or yawning!
@@ -5348,7 +5360,7 @@ export class KuroCatEngine {
         if (this.mouseVisible) {
           this.drawMiniMouse(ctx);
         }
-        this.drawKeyboard(ctx);
+        if (!this.catOnly) this.drawKeyboard(ctx);
         if (this.mouseVisible) {
           this.drawPadClick(ctx);
         }
@@ -5451,7 +5463,7 @@ export class KuroCatEngine {
         } else if (this.mouseVisible) {
           this.drawMiniMouse(ctx);
         }
-        this.drawKeyboard(ctx);
+        if (!this.catOnly) this.drawKeyboard(ctx);
         if (!this.tabletActive && this.mouseVisible) this.drawPadClick(ctx);
         ctx.restore();
       }

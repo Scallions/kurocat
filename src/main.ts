@@ -11,6 +11,8 @@ import {
 } from './tailKeyTypes';
 import type { KuroCatEngine, PeekEdge } from './catEngine';
 import { catAudio } from './audio';
+import { createDesktopRoomClient, DesktopRoom } from './rooms/roomDesktop';
+import { isRoomBreed, isRoomStatus } from './rooms/roomProtocol';
 import {
   AgentCompanionController,
   computeAgentBubbleAnchor,
@@ -56,6 +58,7 @@ import type { HandoverStageGeometry, HandoverStageHost } from './handoverStage';
 import { TREAT_FLAVORS, type TreatFlavor, type TreatStatusSnapshot } from './treatTypes';
 import {
   applyDomTranslations,
+  getActiveLocale,
   isMacPlatform,
   isWindowsPlatform,
   localizeBreedName,
@@ -341,6 +344,8 @@ let nameTagComposing = false;
 let nameTagDebounceTimer: number | null = null;
 let lastSyncedTagBreed = '';
 const petStageEl = document.getElementById('pet-stage') as HTMLDivElement | null;
+const roomDeskEl = document.getElementById('room-desk');
+let desktopRoomDesk: DesktopRoom | null = null;
 const agentBubbleEl = document.getElementById('agent-bubble') as HTMLDivElement | null;
 const treatHudPillEl = document.getElementById('treat-hud-pill') as HTMLDivElement | null;
 const treatHudDotEl = document.getElementById('treat-hud-dot') as HTMLSpanElement | null;
@@ -463,6 +468,7 @@ function renderTreatHud(st: TreatStatusSnapshot): void {
 function cleanupTreatModeDesktop(stopEngines: boolean): void {
   const wasActive = treatModeActive;
   treatModeActive = false;
+  desktopRoomDesk?.refresh();
   treatPointerDown = false;
   canvas.classList.remove('treat-mode');
   canvas3d.classList.remove('treat-mode');
@@ -525,6 +531,7 @@ function startTreatModeDesktop(flavor?: string): void {
   const resolved = normalizeTreatFlavor(flavor ?? settings.treatFlavor);
   treatActiveFlavor = resolved;
   treatModeActive = true;
+  desktopRoomDesk?.refresh();
   treatPointerDown = false;
   lastTreatDomMoveAt = 0;
   canvas.classList.add('treat-mode');
@@ -703,6 +710,7 @@ function stopFishingDesktop(): void {
   }
   void invoke('set_fishing_active', { active: false }).catch(() => {});
   syncFishingSnapshotToBackend(true);
+  desktopRoomDesk?.refresh();
   agentCompanion.syncExternalActivityState();
   scheduleFishingIdleDispose();
 }
@@ -834,6 +842,7 @@ async function startFishingDesktop(testCatchId?: FishingCatchId): Promise<void> 
     }
     fishingSnapshot = cloneFishingSnapshot(ctrl.getSnapshot());
     fishingSnapshot.active = true;
+    desktopRoomDesk?.refresh();
     agentCompanion.syncExternalActivityState();
     void invoke('set_fishing_active', { active: true }).catch(() => {});
     syncFishingSnapshotToBackend(true);
@@ -867,6 +876,7 @@ async function startFishingDesktop(testCatchId?: FishingCatchId): Promise<void> 
   }
   fishingSnapshot = cloneFishingSnapshot(ctrl2d.getSnapshot());
   fishingSnapshot.active = true;
+  desktopRoomDesk?.refresh();
   agentCompanion.syncExternalActivityState();
   void invoke('set_fishing_active', { active: true }).catch(() => {});
   syncFishingSnapshotToBackend(true);
@@ -1291,6 +1301,51 @@ const agentCompanion = new AgentCompanionController({
   onLayoutChange: () => scheduleAgentBubbleLayout(),
 });
 
+let hasRoomAgentStatus = false;
+const desktopRoomClient = isTauriRuntime ? createDesktopRoomClient(
+  () => ({ status: hasRoomAgentStatus ? agentCompanion.getStatus() : null, privacy: privacyActive }),
+  () => {
+    const cat = catList.find(({ id }) => id === settings.catBreed) ?? catList[0];
+    return {
+      breed: isRoomBreed(cat?.id) ? cat.id : null,
+      skin: cat?.builtin === false ? cat : null,
+      layout: normalizeKeyboardLayout(settings.keyboardLayout),
+      orientation: settings.keyboardOrientation === 'viewer' ? 'viewer' : 'cat',
+      whiteKeyboard: settings.whiteKeyboard === true,
+      trackpad: settings.trackpadEnabled === true,
+      collar: settings.collarColor ?? 'none',
+    };
+  },
+) : null;
+if (desktopRoomClient && roomDeskEl) {
+  let showingRoom = false;
+  const desktop = new DesktopRoom(roomDeskEl, desktopRoomClient, {
+    suspended: () => isWin7Ulw || displaySleeping || treatModeActive || tailPickerOpen || fishingSnapshot.active,
+    windowOptions: () => ({
+      locked: settings.clickThroughLocked, locale: getActiveLocale(),
+    }),
+    reactSelf: (action) => {
+      const target = active3d && engine3d ? engine3d : engine;
+      if (!target || privacyActive) return;
+      if (action === 'pet') applyPetInteraction(target, Boolean(active3d && engine3d), { kind: 'pet', zone: 'head' });
+      else target.triggerHappyDemo();
+    },
+    updateBounds: (regions) => {
+      void invoke('set_room_desktop_bounds', { regions }).catch(() => {});
+      const next = regions !== null;
+      if (showingRoom === next) return;
+      showingRoom = next;
+      engine?.setDisplaySleeping(displaySleeping || next);
+      engine3d?.setDisplaySleeping(displaySleeping || next);
+      if (next) catAudio.setPurrIntensity(0);
+    },
+  });
+  desktopRoomDesk = desktop;
+  window.addEventListener('pagehide', (event) => {
+    if (!event.persisted) desktop.dispose();
+  });
+}
+
 window.addEventListener('resize', () => {
   // Self-heal if native window shrank underneath stale bubble insets or transient px locks.
   if (
@@ -1568,7 +1623,7 @@ function syncEngine2DState(): void {
   engine.setFpsCap(fpsCapNum);
   engine.setPeekEdge(currentPeekEdge);
   engine.setPeekPreview(currentPeekPreviewEdge);
-  engine.setDisplaySleeping(displaySleeping);
+  engine.setDisplaySleeping(displaySleeping || desktopRoomDesk?.visible === true);
   if (!sliderDragging) {
     engine.setRenderScale(settings.scale);
   }
@@ -1796,7 +1851,7 @@ function activateRenderEngine(): void {
           throw new Error('WebGL context lost immediately after creation');
         }
         engine3d = created;
-        engine3d.setDisplaySleeping(displaySleeping);
+        engine3d.setDisplaySleeping(displaySleeping || desktopRoomDesk?.visible === true);
         lastTreatFedCount3d = 0;
         engine3d.onDeepSleep = () => {
           void invoke('trim_idle_memory').catch(() => {});
@@ -1952,6 +2007,7 @@ function applyPetOpacity(opacityVal: number | undefined): void {
   const cssOpacity = isWin7Ulw ? '1' : effective.toFixed(3);
   canvas.style.opacity = cssOpacity;
   canvas3d.style.opacity = cssOpacity;
+  if (roomDeskEl) roomDeskEl.style.opacity = cssOpacity;
   if (agentBubbleEl) {
     agentBubbleEl.style.opacity = faded ? HOVER_FADE_TARGET_OPACITY.toFixed(3) : '';
   }
@@ -1997,6 +2053,9 @@ function syncMenuUI(): void {
   engine3d?.syncPrivacyLabel();
   engine?.syncPrivacyLabel();
   fishingController?.refreshLocale?.();
+  desktopRoomClient?.setLocalPetPercent(settings.scale * 100);
+  desktopRoomDesk?.refresh();
+  desktopRoomClient?.refreshPresence();
 
   if (settings.hoverFadeMode !== 'ctrl' && settings.hoverFadeMode !== 'locked') {
     setHoverFadeState(false, true);
@@ -2392,6 +2451,7 @@ async function openTailPicker(): Promise<void> {
     tailPickerSelection = new Set(settings.tailKeyIds ?? DEFAULT_TAIL_KEY_IDS);
     tailPickerStatusOverride = null;
     tailPickerOpen = true;
+    desktopRoomDesk?.refresh();
     closeContextMenu();
     tailPickerBarEl.classList.remove('hidden');
     await ensureEngine2D();
@@ -2407,6 +2467,7 @@ async function openTailPicker(): Promise<void> {
 function closeTailPicker(): void {
   if (!tailPickerOpen || tailPickerSaving) return;
   tailPickerOpen = false;
+  desktopRoomDesk?.refresh();
   tailPickerStatusOverride = null;
   tailPickerSelection.clear();
   tailPickerBarEl.classList.add('hidden');
@@ -3224,6 +3285,7 @@ async function bootstrap(): Promise<void> {
       treatModeActive ||
       fishingSnapshot.active ||
       tailPickerOpen ||
+      desktopRoomDesk?.visible ||
       nativeDragActive ||
       dragInFlight ||
       shouldUseGamepadNow()
@@ -3356,6 +3418,10 @@ async function bootstrap(): Promise<void> {
           }
           break;
         }
+        if (!p.repeat && !privacyActive && !isModifierVk(p.vk)) {
+          if (desktopRoomDesk?.visible) desktopRoomDesk.tapLocal();
+          else desktopRoomClient?.shareMotion('key');
+        }
         if (!p.repeat && settings.typingSoundEnabled) {
           catAudio.playKeyDown(p.vk, computeKeySoundPan(p.vk));
         }
@@ -3387,6 +3453,7 @@ async function bootstrap(): Promise<void> {
         if (fishingSnapshot.active) {
           break;
         }
+        if (!privacyActive) desktopRoomClient?.sharePointer(p.x, p.y);
         const moveNow = performance.now();
         lastGlobalMouseMoveAt = moveNow;
         if (moveNow - lastAgentMouseInputAt >= 180) {
@@ -3429,6 +3496,9 @@ async function bootstrap(): Promise<void> {
           suppressGlobalLeftMouseUp = true;
           break;
         }
+        if (p.button === 'left' || p.button === 'right' || p.button === 'middle') {
+          desktopRoomClient?.shareMotion(p.button);
+        }
         if (settings.typingSoundEnabled) {
           catAudio.playMouseDown(p.button);
         }
@@ -3468,6 +3538,9 @@ async function bootstrap(): Promise<void> {
           break;
         }
         agentCompanion.notifyRealUserInput();
+        if (Number.isFinite(p.delta) && p.delta !== 0) {
+          desktopRoomClient?.shareMotion(p.delta > 0 ? 'wheel-up' : 'wheel-down');
+        }
         if (active3d && engine3d) engine3d.onMouseWheel(p.delta);
         else engine?.onMouseWheel(p.delta);
         break;
@@ -3504,6 +3577,7 @@ async function bootstrap(): Promise<void> {
     engine?.setPrivacyMode(privacyActive);
     engine3d?.setPrivacyMode(privacyActive);
     agentCompanion.setPrivacyMode(privacyActive);
+    desktopRoomClient?.refreshPresence();
   });
 
   const cleanupTransientPetOverlays = () => {
@@ -3525,6 +3599,7 @@ async function bootstrap(): Promise<void> {
   };
 
   await listen<boolean>('kuro-pet-visibility', (ev) => {
+    desktopRoomDesk?.setDesktopVisible(Boolean(ev.payload));
     if (!Boolean(ev.payload)) {
       cleanupTransientPetOverlays();
     }
@@ -3541,8 +3616,10 @@ async function bootstrap(): Promise<void> {
     if (displaySleeping === sleeping) return;
     displaySleeping = sleeping;
     fishingController?.onDisplaySleep?.(sleeping);
-    engine?.setDisplaySleeping(sleeping);
-    engine3d?.setDisplaySleeping(sleeping);
+    desktopRoomDesk?.refresh();
+    const petDisplaySleeping = sleeping || desktopRoomDesk?.visible === true;
+    engine?.setDisplaySleeping(petDisplaySleeping);
+    engine3d?.setDisplaySleeping(petDisplaySleeping);
     if (active3d && engine3d) {
       if (sleeping) {
         engine3d.stop();
@@ -3557,6 +3634,10 @@ async function bootstrap(): Promise<void> {
 
   await listen<AgentCompanionEvent>('kuro-agent-event', (ev) => {
     agentCompanion.handleEvent(ev.payload);
+    if (ev.payload?.kind === 'status' && isRoomStatus(ev.payload.status)) {
+      hasRoomAgentStatus = true;
+      desktopRoomClient?.refreshPresence();
+    }
   });
 
   await listen<PetInteractionEvent>('kuro-pet-interaction', (ev) => {
@@ -3590,6 +3671,10 @@ async function bootstrap(): Promise<void> {
     window.setTimeout(() => {
       if (treatModeActive || fishingSnapshot.active || tailPickerOpen || nativeDragActive || dragInFlight) return;
       if (settings.clickThroughLocked && !altOverride) return;
+      if (desktopRoomDesk?.visible) {
+        desktopRoomDesk.tapAtPoint(cx, cy);
+        return;
+      }
       if (performance.now() - lastVirtualKeyDownAt < 380) return;
       const keyHit = hitTestClickableKey(cx, cy, altOverride);
       if (keyHit) {
@@ -4034,6 +4119,16 @@ async function bootstrap(): Promise<void> {
   requestFishingWindowDrag = () => {
     void runPetWindowDrag();
   };
+  roomDeskEl?.addEventListener('mousedown', (event) => {
+    const target = event.target as HTMLElement;
+    if (event.button !== 0 || !target.closest('[data-self="true"] [data-desk-pet]')) return;
+    event.preventDefault();
+    void runPetWindowDrag();
+  });
+  roomDeskEl?.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    openContextMenu(event.clientX, event.clientY);
+  });
 
   const handleCanvasMouseDown = async (e: MouseEvent) => {
     if (e.button !== 0) return;
@@ -4731,6 +4826,7 @@ async function bootstrap(): Promise<void> {
     const useWin7Ulw = await invoke<boolean>('is_win7_ulw_mode');
     if (useWin7Ulw) {
       isWin7Ulw = true;
+      desktopRoomDesk?.refresh();
       applyPetOpacity(settings.opacity);
       activateRenderEngine();
       document.documentElement.classList.add('win7-ulw-mode');
